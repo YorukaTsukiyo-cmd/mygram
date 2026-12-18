@@ -32,8 +32,11 @@ jobs:
       # its old sdkmanager "tools" call fails with the current cmdline-tools.
       - name: Install SDK packages (SDK 36, NDK 27.2.12479018, CMake 3.22.1)
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          set -e
+          SDKMANAGER=$(find "$ANDROID_SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort | tail -1)
+          echo "sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       # The Gradle wrapper in the repo is older than the Android Gradle Plugin
       # used by the project. The upstream Dockerfile also builds with Gradle
