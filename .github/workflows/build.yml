@@ -12,6 +12,8 @@ jobs:
     env:
       STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD || 'mygram-store-pass' }}
       KEY_PASS: ${{ secrets.KEY_PASSWORD || 'mygram-key-pass' }}
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_HOME: /usr/local/lib/android/sdk
     steps:
       - name: Checkout with submodules
         uses: actions/checkout@v4
@@ -25,13 +27,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # The GitHub-hosted runner already has the Android SDK. Install only the
+      # packages the project needs. Do not use android-actions/setup-android@v3:
+      # its old sdkmanager "tools" call fails with the current cmdline-tools.
       - name: Install SDK packages (SDK 36, NDK 27.2.12479018, CMake 3.22.1)
         run: |
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       # The Gradle wrapper in the repo is older than the Android Gradle Plugin
       # used by the project. The upstream Dockerfile also builds with Gradle
