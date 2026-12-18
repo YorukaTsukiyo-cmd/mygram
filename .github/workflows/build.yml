@@ -1,0 +1,111 @@
+name: Build Mygram
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD || 'mygram-store-pass' }}
+      KEY_PASS: ${{ secrets.KEY_PASSWORD || 'mygram-key-pass' }}
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages (SDK 36, NDK 27.2.12479018, CMake 3.22.1)
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+
+      # The Gradle wrapper in the repo is older than the Android Gradle Plugin
+      # used by the project. The upstream Dockerfile also builds with Gradle
+      # 9.9.2, so the CI uses that version.
+      - name: Set up Gradle 9.9.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.2"
+
+      - name: Write local.properties (api_id / api_hash from secrets)
+        run: |
+          cat > local.properties <<EOF
+          sdk.dir=$ANDROID_SDK_ROOT
+          TELEGRAM_APP_ID=${{ secrets.TELEGRAM_APP_ID }}
+          TELEGRAM_APP_HASH=${{ secrets.TELEGRAM_APP_HASH }}
+          EOF
+
+      - name: Build debug APK (variant afat)
+        run: gradle :TMessagesProj_App:assembleAfatDebug --stacktrace --no-daemon
+
+      - name: Check package name and app label in the debug APK
+        run: |
+          set -e
+          DEBUG_APK=$(find TMessagesProj_App/build/outputs/apk/afat/debug -name '*.apk' | head -1)
+          echo "debug apk: $DEBUG_APK"
+          AAPT2="$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2"
+          "$AAPT2" dump badging "$DEBUG_APK" > /tmp/debug_badging.txt
+          head -3 /tmp/debug_badging.txt
+          grep -F "package: name='uz.mygram.app.beta'" /tmp/debug_badging.txt
+          grep -F "application-label:'Mygram'" /tmp/debug_badging.txt
+          cp "$DEBUG_APK" /tmp/Mygram-debug.apk
+
+      - name: Create or restore the keystore
+        run: |
+          set -e
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > TMessagesProj/config/release.keystore
+            echo "keystore restored from secret"
+          else
+            keytool -genkeypair -v \
+              -keystore TMessagesProj/config/release.keystore \
+              -alias mygram -keyalg RSA -keysize 4096 -validity 10000 \
+              -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
+              -dname "CN=Mygram, O=Mygram, C=UZ"
+            echo "keystore generated"
+          fi
+
+      - name: Build release APK (variant afat)
+        run: |
+          gradle :TMessagesProj_App:assembleAfatRelease \
+            -PRELEASE_KEY_ALIAS=mygram \
+            -PRELEASE_STORE_PASSWORD="$STORE_PASS" \
+            -PRELEASE_KEY_PASSWORD="$KEY_PASS" \
+            --stacktrace --no-daemon
+
+      - name: Verify release signature and badging
+        run: |
+          set -e
+          RELEASE_APK=$(find TMessagesProj_App/build/outputs/apk/afat/release -name '*.apk' | head -1)
+          echo "release apk: $RELEASE_APK"
+          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK"
+          AAPT2="$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2"
+          "$AAPT2" dump badging "$RELEASE_APK" > /tmp/release_badging.txt
+          head -3 /tmp/release_badging.txt
+          grep -F "package: name='uz.mygram.app'" /tmp/release_badging.txt
+          grep -F "application-label:'Mygram'" /tmp/release_badging.txt
+          cp "$RELEASE_APK" /tmp/Mygram-release.apk
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: mygram-apk
+          path: |
+            /tmp/Mygram-debug.apk
+            /tmp/Mygram-release.apk
+          if-no-files-found: error

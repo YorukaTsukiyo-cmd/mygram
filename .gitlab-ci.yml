@@ -1,0 +1,51 @@
+stages:
+  - build
+
+build:
+  stage: build
+  image: ubuntu:24.04
+  timeout: 1h
+  variables:
+    GIT_SUBMODULE_STRATEGY: recursive
+    GIT_SUBMODULE_DEPTH: 1
+    ANDROID_SDK_ROOT: /opt/android-sdk
+    GRADLE_USER_HOME: /opt/gradle-home
+    STORE_PASS: $KEYSTORE_PASSWORD
+    KEY_PASS: $KEY_PASSWORD
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq openjdk-17-jdk-headless unzip curl ca-certificates > /dev/null
+    - export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+    - mkdir -p $ANDROID_SDK_ROOT/cmdline-tools $GRADLE_USER_HOME
+    - curl -sL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+    - unzip -q /tmp/cmdline-tools.zip -d $ANDROID_SDK_ROOT/cmdline-tools
+    - mv $ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools $ANDROID_SDK_ROOT/cmdline-tools/latest
+    - export PATH=$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$PATH
+    - yes | sdkmanager --sdk_root=$ANDROID_SDK_ROOT --licenses > /dev/null 2>&1 || true
+    - sdkmanager --sdk_root=$ANDROID_SDK_ROOT "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+    - printf 'sdk.dir=%s\nTELEGRAM_APP_ID=%s\nTELEGRAM_APP_HASH=%s\n' "$ANDROID_SDK_ROOT" "${TELEGRAM_APP_ID:-0}" "${TELEGRAM_APP_HASH:-}" > local.properties
+  script:
+    - chmod +x gradlew
+    - ./gradlew :TMessagesProj_App:assembleAfatDebug --stacktrace --no-daemon
+    - DEBUG_APK=$(find TMessagesProj_App/build/outputs/apk/afat/debug -name '*.apk' | head -1)
+    - 'echo "debug apk: $DEBUG_APK"'
+    - $ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2 dump badging "$DEBUG_APK" > /tmp/debug_badging.txt
+    - head -3 /tmp/debug_badging.txt
+    - "grep -F \"package: name='uz.mygram.app.beta'\" /tmp/debug_badging.txt"
+    - "grep -F \"application-label:'Mygram'\" /tmp/debug_badging.txt"
+    - cp "$DEBUG_APK" Mygram-debug.apk
+    - 'if [ -n "${KEYSTORE_BASE64:-}" ]; then echo "$KEYSTORE_BASE64" | base64 -d > TMessagesProj/config/release.keystore; echo "keystore restored from variable"; else keytool -genkeypair -v -keystore TMessagesProj/config/release.keystore -alias mygram -keyalg RSA -keysize 4096 -validity 10000 -storepass "${STORE_PASS:-mygram-store-pass}" -keypass "${KEY_PASS:-mygram-key-pass}" -dname "CN=Mygram, O=Mygram, C=UZ"; echo "keystore generated"; fi'
+    - ./gradlew :TMessagesProj_App:assembleAfatRelease -PRELEASE_KEY_ALIAS=mygram -PRELEASE_STORE_PASSWORD="${STORE_PASS:-mygram-store-pass}" -PRELEASE_KEY_PASSWORD="${KEY_PASS:-mygram-key-pass}" --stacktrace --no-daemon
+    - RELEASE_APK=$(find TMessagesProj_App/build/outputs/apk/afat/release -name '*.apk' | head -1)
+    - 'echo "release apk: $RELEASE_APK"'
+    - $ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner verify --verbose --print-certs "$RELEASE_APK"
+    - $ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2 dump badging "$RELEASE_APK" > /tmp/release_badging.txt
+    - head -3 /tmp/release_badging.txt
+    - "grep -F \"package: name='uz.mygram.app'\" /tmp/release_badging.txt"
+    - "grep -F \"application-label:'Mygram'\" /tmp/release_badging.txt"
+    - cp "$RELEASE_APK" Mygram-release.apk
+  artifacts:
+    paths:
+      - Mygram-debug.apk
+      - Mygram-release.apk
+    expire_in: 30 days

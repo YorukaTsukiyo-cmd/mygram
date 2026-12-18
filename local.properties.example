@@ -1,0 +1,6 @@
+# Copy this file to local.properties and fill in your own values.
+# local.properties is in .gitignore: never commit it.
+#
+# Get api_id and api_hash from https://core.telegram.org/api/obtaining_api_id
+TELEGRAM_APP_ID=0
+TELEGRAM_APP_HASH=
