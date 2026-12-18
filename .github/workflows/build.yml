@@ -66,7 +66,7 @@ jobs:
           "$AAPT2" dump badging "$DEBUG_APK" > /tmp/debug_badging.txt
           head -3 /tmp/debug_badging.txt
           grep -F "package: name='uz.mygram.app.beta'" /tmp/debug_badging.txt
-          grep -F "application-label:'Mygram'" /tmp/debug_badging.txt
+          grep -F "application-label:'Mygram Beta'" /tmp/debug_badging.txt
           cp "$DEBUG_APK" /tmp/Mygram-debug.apk
 
       - name: Create or restore the keystore
